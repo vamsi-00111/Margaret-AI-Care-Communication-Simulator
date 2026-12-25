@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Margaret – Care Communication Simulator</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div>
+        <h1>Margaret – Care Communication Simulator</h1>
+        <p>82-year-old fictional resident • Mild memory loss • Reluctant to shower</p>
+      </div>
+      <div class="header-meta">
+        <span id="tokenBadge" class="pill">Tokens: 0 in / 0 out</span>
+        <button id="restartBtn" class="btn-secondary">Restart</button>
+      </div>
+    </header>
+
+    <div class="trust-card">
+      <div class="trust-top">
+        <span>Margaret's Comfort &amp; Trust</span>
+        <span id="trustValue">5 / 10</span>
+      </div>
+      <div class="bar-bg"><div id="trustBar" class="bar-fill"></div></div>
+      <div id="cueText" class="cue">Start by introducing yourself calmly and asking how she is feeling.</div>
+    </div>
+
+    <div id="distressBanner" class="distress-banner">
+      <strong id="distressTitle"></strong>
+      <span id="distressText"></span>
+    </div>
+
+    <div id="chatBox" class="chat-box"></div>
+
+    <div class="controls">
+      <div class="voice-row">
+        <button id="micBtn" class="btn-mic">🎤 Click to Speak</button>
+        <button id="speakLastBtn" class="btn-secondary">🔊 Replay Margaret</button>
+        <button id="endBtn" class="btn-end">End Session &amp; Feedback</button>
+      </div>
+      <div class="text-row">
+        <input id="textInput" type="text" placeholder="Type a message (fallback if mic is unavailable)..." />
+        <button id="sendBtn" class="btn-primary">Send</button>
+      </div>
+      <div id="statusText" class="status">Ready.</div>
+    </div>
+
+    <div id="feedbackPanel" class="feedback-panel">
+      <h2>End-of-Session Feedback</h2>
+      <p id="overallSummary"></p>
+      <div id="feedbackGrid" class="feedback-grid"></div>
+      <div>
+        <button id="newChatBtn" class="btn-primary">Start New Chat</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=2" defer></script>
+</body>
+</html>
