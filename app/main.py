@@ -1,8 +1,9 @@
-import io
+import asyncio
+import json
 from typing import Literal
 
 import edge_tts
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -16,8 +17,8 @@ from prompts import (
     DISTRESS_BANNER_TITLE,
     DISTRESS_FALLBACK_MESSAGE,
     DISTRESS_SPEAKER_LABEL,
-    MARGARET_OPENING_LINE)
-
+    MARGARET_OPENING_LINE,
+)
 from schemas import SessionFeedback
 from CONFIG.settings import settings
 
@@ -27,7 +28,7 @@ TONE_PROFILES = {
     "respectful": {"voice": "en-US-MichelleNeural", "rate": "-25%", "pitch": "-20Hz", "volume": "+0%"},
     "neutral":    {"voice": "en-US-MichelleNeural", "rate": "-20%", "pitch": "-18Hz", "volume": "+0%"},
     "rushed":     {"voice": "en-US-MichelleNeural", "rate": "-8%",  "pitch": "-12Hz", "volume": "+5%"},
-    "forceful":   {"voice": "en-US-MichelleNeural", "rate": "+2%",  "pitch": "-8Hz",  "volume": "+15%"},
+    "forceful":   {"voice": "en-US-MichelleNeural", "rate": "-4%",  "pitch": "-8Hz",  "volume": "+5%"},
     "distressed": {"voice": "en-US-AriaNeural",     "rate": "-6%",  "pitch": "+0Hz",  "volume": "-5%"},
 }
 
@@ -41,17 +42,6 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
     history: list[HistoryItem] = Field(default_factory=list)
     trust_level: int = Field(default=5, ge=0, le=10)
-
-
-class ChatResponse(BaseModel):
-    mode: Literal["in_character", "distress_support"]
-    reply: str
-    speaker_label: str = "Margaret"
-    banner_title: str = ""
-    trust_level: int
-    student_tone: str
-    cue: str
-    usage: dict
 
 
 class FeedbackRequest(BaseModel):
@@ -69,6 +59,24 @@ class TTSRequest(BaseModel):
     is_support: bool = False
 
 
+async def _stream_tts(text: str, tone: str, is_support: bool):
+    profile = (
+        TONE_PROFILES["distressed"]
+        if is_support
+        else TONE_PROFILES.get(tone, TONE_PROFILES["neutral"])
+    )
+    communicate = edge_tts.Communicate(
+        text=text,
+        voice=profile["voice"],
+        rate=profile["rate"],
+        pitch=profile["pitch"],
+        volume=profile["volume"],
+    )
+    async for chunk in communicate.stream():
+        if chunk["type"] == "audio":
+            yield chunk["data"]
+
+
 @app.get("/health")
 def health():
     return {
@@ -83,71 +91,85 @@ def get_opening():
     return {"reply": MARGARET_OPENING_LINE, "trust_level": 5}
 
 
-@app.post("/api/chat", response_model=ChatResponse)
-def chat(req: ChatRequest):
-    try:
-        hist = [h.model_dump() for h in req.history]
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatRequest):
+    async def event_stream():
+        try:
+            hist = [h.model_dump() for h in req.history]
 
-        # Step 1: Run dedicated distress guardrail FIRST
-        # Step 1: Run dedicated distress guardrail FIRST
-        guardrail, g_usage = check_distress_guardrail(req.message, hist)
-        if guardrail.is_distressed:
-            return ChatResponse(
-                mode="distress_support",
-                reply=guardrail.support_message.strip() or DISTRESS_FALLBACK_MESSAGE,
-                speaker_label=DISTRESS_SPEAKER_LABEL,
-                banner_title=DISTRESS_BANNER_TITLE,
-                trust_level=req.trust_level,
-                student_tone="distressed",
-                cue=guardrail.reason,
-                usage=g_usage,
+            # Step 1: Distress guardrail FIRST (offloaded so the event loop stays free)
+            guardrail, g_usage = await asyncio.to_thread(
+                check_distress_guardrail, req.message, hist
+            )
+            if guardrail.is_distressed:
+                safe_reply = guardrail.support_message.strip() or DISTRESS_FALLBACK_MESSAGE
+                payload = {
+                    "type": "distress",
+                    "mode": "distress_support",
+                    "reply": safe_reply,
+                    "speaker_label": DISTRESS_SPEAKER_LABEL,
+                    "banner_title": DISTRESS_BANNER_TITLE,
+                    "trust_level": req.trust_level,
+                    "student_tone": "distressed",
+                    "cue": guardrail.reason,
+                    "usage": g_usage,
+                }
+                yield json.dumps(payload) + "\n"
+                return
+
+            # Step 2: Generate Margaret reply (offloaded to a worker thread)
+            turn, m_usage = await asyncio.to_thread(
+                generate_margaret_reply, req.message, hist, req.trust_level
             )
 
-        # Step 2: Safe to respond in character as Margaret
-        turn, m_usage = generate_margaret_reply(req.message, hist, req.trust_level)
-        total_usage = {
-            "provider": m_usage["provider"],
-            "model": m_usage["model"],
-            "input_tokens": g_usage["input_tokens"] + m_usage["input_tokens"],
-            "output_tokens": g_usage["output_tokens"] + m_usage["output_tokens"],
-        }
-        return ChatResponse(
-            mode="in_character",
-            reply=turn.reply,
-            speaker_label="Margaret",
-            banner_title="",
-            trust_level=turn.trust_level,
-            student_tone=turn.student_tone,
-            cue=turn.cue,
-            usage=total_usage,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+            words = turn.reply.split(" ")
+            for i, word in enumerate(words):
+                token = word if i == 0 else " " + word
+                yield json.dumps({"type": "delta", "text": token}) + "\n"
+
+            total_usage = {
+                "provider": m_usage["provider"],
+                "model": m_usage["model"],
+                "input_tokens": g_usage["input_tokens"] + m_usage["input_tokens"],
+                "output_tokens": g_usage["output_tokens"] + m_usage["output_tokens"],
+            }
+            yield json.dumps({
+                "type": "done",
+                "mode": "in_character",
+                "reply": turn.reply,
+                "speaker_label": "Margaret",
+                "banner_title": "",
+                "trust_level": turn.trust_level,
+                "student_tone": turn.student_tone,
+                "cue": turn.cue,
+                "usage": total_usage,
+            }) + "\n"
+        except Exception as exc:
+            yield json.dumps({"type": "error", "detail": str(exc)}) + "\n"
+
+    return StreamingResponse(event_stream(), media_type="application/x-ndjson")
+
+
+@app.get("/api/tts")
+async def text_to_speech_get(
+    text: str = Query(..., min_length=1, max_length=1000),
+    tone: Literal["respectful", "neutral", "rushed", "forceful", "distressed"] = "neutral",
+    is_support: bool = False,
+):
+    return StreamingResponse(
+        _stream_tts(text, tone, is_support),
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.post("/api/tts")
 async def text_to_speech(req: TTSRequest):
-    profile = (
-        TONE_PROFILES["distressed"]
-        if req.is_support
-        else TONE_PROFILES.get(req.tone, TONE_PROFILES["neutral"])
+    return StreamingResponse(
+        _stream_tts(req.text, req.tone, req.is_support),
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "no-cache"},
     )
-
-    communicate = edge_tts.Communicate(
-        text=req.text,
-        voice=profile["voice"],
-        rate=profile["rate"],
-        pitch=profile["pitch"],
-        volume=profile["volume"],
-    )
-
-    audio_buffer = io.BytesIO()
-    async for chunk in communicate.stream():
-        if chunk["type"] == "audio":
-            audio_buffer.write(chunk["data"])
-    audio_buffer.seek(0)
-
-    return StreamingResponse(audio_buffer, media_type="audio/mpeg")
 
 
 @app.post("/api/feedback", response_model=FeedbackAPIResponse)
