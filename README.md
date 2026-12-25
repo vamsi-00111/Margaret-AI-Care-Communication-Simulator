@@ -90,4 +90,4 @@ Navigate to **`http://localhost:8000`** (use `localhost` rather than `0.0.0.0` s
 ## Privacy & Cost Note
 
 * All data is synthetic and discarded on page refresh.
-* Prototype cost is **$0** using a free-tier LLM, browser Web Speech API, and `edge-tts`. See `ONE_PAGE_NOTE.md` for design choices, limitations, paid voice upgrade estimates, and production next steps.
+* Prototype cost is **$0** using a free-tier LLM, browser Web Speech API, and `edge-tts`.
