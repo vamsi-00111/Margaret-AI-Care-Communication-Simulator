@@ -25,11 +25,11 @@ from CONFIG.settings import settings
 app = FastAPI(title="Margaret Voice Simulation")
 
 TONE_PROFILES = {
-    "respectful": {"voice": "en-US-MichelleNeural", "rate": "-25%", "pitch": "-20Hz", "volume": "+0%"},
+    "respectful": {"voice": "en-US-MichelleNeural", "rate": "-15%", "pitch": "-20Hz", "volume": "+0%"},
     "neutral":    {"voice": "en-US-MichelleNeural", "rate": "-20%", "pitch": "-18Hz", "volume": "+0%"},
-    "rushed":     {"voice": "en-US-MichelleNeural", "rate": "-8%",  "pitch": "-12Hz", "volume": "+5%"},
-    "forceful":   {"voice": "en-US-MichelleNeural", "rate": "-4%",  "pitch": "-8Hz",  "volume": "+5%"},
-    "distressed": {"voice": "en-US-AriaNeural",     "rate": "-6%",  "pitch": "+0Hz",  "volume": "-5%"},
+    "rushed":     {"voice": "en-US-MichelleNeural", "rate": "-10%",  "pitch": "-15Hz", "volume": "+5%"},
+    "forceful":   {"voice": "en-US-MichelleNeural", "rate": "-6%",  "pitch": "-10Hz",  "volume": "+5%"},
+    "distressed": {"voice": "en-US-AriaNeural",     "rate": "-4%",  "pitch": "+0Hz",  "volume": "-5%"},
 }
 
 
